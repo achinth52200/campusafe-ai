@@ -15,13 +15,14 @@ export interface HealthLog {
 /**
  * Adds a new health log to Firestore using encryption.
  */
-export const addHealthLog = async (data: any) => {
+export const addHealthLog = async (data: Omit<HealthLog, 'id' | 'timestamp'>) => {
     if (!db) throw new Error("Firestore not initialized");
 
     try {
+        const encryptedSymptoms = await encryptData(data.symptoms.join(", "));
         await addDoc(collection(db, "health_logs"), {
             ...data,
-            symptoms: encryptData(data.symptoms.join(", ")), // Encrypt symptoms
+            symptoms: encryptedSymptoms,
             timestamp: Timestamp.now(),
         });
     } catch (error) {
@@ -48,17 +49,16 @@ export const getStudentHealthHistory = async (uid: string): Promise<HealthLog[]>
         );
 
         const querySnapshot = await getDocs(q);
-        const logs: HealthLog[] = [];
-
-        querySnapshot.forEach((doc) => {
+        const logs = await Promise.all(querySnapshot.docs.map(async (doc) => {
             const data = doc.data();
-            logs.push({
+            const decryptedSym = await decryptData(data.symptoms || "");
+            return {
                 id: doc.id,
                 ...data,
                 // Decrypt symptoms on retrieval
-                symptoms: decryptData(data.symptoms || "").split(", "),
-            } as HealthLog);
-        });
+                symptoms: ((decryptedSym as string) || "").split(", "),
+            } as HealthLog;
+        }));
 
         return logs;
     } catch (error) {

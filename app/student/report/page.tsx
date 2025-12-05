@@ -120,15 +120,27 @@ export default function StudentReportPage() {
 
         try {
             if (db && user && profile) {
-                await addDoc(collection(db, "health_logs"), {
-                    uid: user.uid,
-                    student_id: profile.studentId,
-                    hostel: profile.hostelBlock,
-                    room: profile.roomNumber,
+                // 1. Prepare Sensitive Payload
+                const sensitiveData = {
                     symptoms: symptoms,
                     temperature: temp,
-                    timestamp: serverTimestamp(),
                     has_certificate: !!file
+                };
+
+                // 2. Encrypt Payload
+                const { encryptData } = await import('@/lib/crypto');
+                const encryptedPayload = await encryptData(sensitiveData);
+
+                // 3. Submit (Decentralized & Encrypted)
+                // "Send Dont Wait" - we await the addDoc but UI feels instant because encryption is fast locally.
+                await addDoc(collection(db, "health_logs"), {
+                    uid: user.uid,
+                    student_id: profile.studentId, // Public Metadata for Indexing
+                    hostel: profile.hostelBlock,   // Public Metadata for basic aggregation (can be encrypted if stricter privacy needed)
+                    room: profile.roomNumber,
+                    encrypted_data: encryptedPayload, // The core decentralized part
+                    timestamp: serverTimestamp(),
+                    is_encrypted: true
                 });
             } else {
                 await new Promise(r => setTimeout(r, 1000));
@@ -149,7 +161,7 @@ export default function StudentReportPage() {
                         <CheckCircle className="w-10 h-10 text-green-500" />
                     </div>
                     <h2 className="text-2xl font-bold text-white mb-2">Report Logged</h2>
-                    <p className="text-slate-400 mb-8 leading-relaxed">Your vital stats have been encrypted and sent to the Warden&apos;s Command Center for analysis.</p>
+                    <p className="text-slate-400 mb-8 leading-relaxed">Your vital stats have been <span className="text-blue-400 font-bold">cryptographically secured</span> and sent to the Warden&apos;s Command Center.</p>
                     <button onClick={() => window.location.reload()} className="text-blue-400 font-bold hover:text-blue-300 hover:underline tracking-wide text-sm">Submit New Report</button>
                 </div>
             </div>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, Loader2, UserCog, GraduationCap, ChevronRight, AlertTriangle } from "lucide-react";
+import { ShieldCheck, Loader2, UserCog, GraduationCap, ChevronRight } from "lucide-react";
 import { auth } from "@/lib/firebase"; // Direct access to check if initialized
 
 export default function Home() {
@@ -57,7 +57,7 @@ export default function Home() {
     setManualLoading(true);
     try {
       await loginWithEmail(email, password);
-    } catch (err) {
+    } catch {
       // Error already alerted in context
     }
     setManualLoading(false);

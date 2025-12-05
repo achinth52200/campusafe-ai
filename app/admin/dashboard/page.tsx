@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
     BarChart,
     Bar,
@@ -14,24 +14,12 @@ import {
 import { AlertTriangle, Activity, Users, Settings, LogOut, FileText, Lock, ShieldAlert } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
+import { db } from '@/lib/firebase';
+import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
 
 /* eslint-disable @next/next/no-img-element */
 
-// Mock Data
-const HAPPINESS_DATA = [
-    { hostel: 'Block A', cases: 12 },
-    { hostel: 'Block B', cases: 5 },
-    { hostel: 'Block C', cases: 8 },
-    { hostel: 'Block D', cases: 2 },
-];
 
-const RECENT_LOGS = [
-    { id: '1', studentId: '1DS22CS102', hostel: 'Block A', symptom: 'Stomach Ache', time: '10 min ago' },
-    { id: '2', studentId: '1DS22CS045', hostel: 'Block A', symptom: 'Stomach Ache', time: '35 min ago' },
-    { id: '3', studentId: '1DS22CS089', hostel: 'Block C', symptom: 'Fever', time: '1 hour ago' },
-    { id: '4', studentId: '1DS22CS112', hostel: 'Block A', symptom: 'Stomach Ache', time: '2 hours ago' },
-    { id: '5', studentId: '1DS22CS004', hostel: 'Block B', symptom: 'Cough', time: '3 hours ago' },
-];
 
 export default function AdminDashboardPage() {
     const { logout } = useAuth();
@@ -45,13 +33,105 @@ export default function AdminDashboardPage() {
     };
 
     // Simulate AI Analysis
-    const getAIAlerts = () => {
-        const alerts = [];
-        const counts: Record<string, number> = {};
-        RECENT_LOGS.forEach(log => {
-            const key = `${log.hostel}-${log.symptom}`;
-            counts[key] = (counts[key] || 0) + 1;
+
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const [realLogs, setRealLogs] = useState<any[]>([]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const [stats, setStats] = useState<any[]>([]);
+    // const [loadingLogs, setLoadingLogs] = useState(true);
+
+    // Fetch Health Logs
+    useEffect(() => {
+        if (!db) return;
+
+        const q = query(collection(db, "health_logs"), orderBy("timestamp", "desc"), limit(50));
+        const unsubscribe = onSnapshot(q, async (snapshot) => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const logs: any[] = [];
+            const hostelCounts: Record<string, number> = {};
+
+            for (const doc of snapshot.docs) {
+                const data = doc.data();
+                let decryptedPayload: { symptoms: string[], temperature: number, has_certificate: boolean } = { symptoms: [], temperature: 0, has_certificate: false };
+
+                // Decrypt if encrypted
+                if (data.is_encrypted && data.encrypted_data) {
+                    try {
+                        const { decryptData } = await import('@/lib/crypto');
+                        const decrypted = await decryptData(data.encrypted_data);
+                        if (decrypted) decryptedPayload = decrypted as { symptoms: string[], temperature: number, has_certificate: boolean };
+                    } catch (e) {
+                        console.error("Decryption error for doc", doc.id, e);
+                    }
+                } else {
+                    // Fallback for legacy unencrypted data
+                    decryptedPayload = {
+                        symptoms: data.symptoms || [],
+                        temperature: data.temperature || 0,
+                        has_certificate: data.has_certificate || false
+                    };
+                }
+
+                // Format Time
+                let timeStr = "Just now";
+                if (data.timestamp) {
+                    const diff = (Date.now() - data.timestamp.toMillis()) / 1000 / 60; // mins
+                    if (diff < 60) timeStr = `${Math.floor(diff)} min ago`;
+                    else if (diff < 1440) timeStr = `${Math.floor(diff / 60)} hours ago`;
+                    else timeStr = `${Math.floor(diff / 1440)} days ago`;
+                }
+
+                const logEntry = {
+                    id: doc.id,
+                    studentId: data.student_id,
+                    hostel: data.hostel,
+                    room: data.room,
+                    symptoms: decryptedPayload.symptoms,
+                    temperature: decryptedPayload.temperature,
+                    has_certificate: decryptedPayload.has_certificate,
+                    time: timeStr,
+                    raw_symptom_string: decryptedPayload.symptoms.join(", ") // Convenience
+                };
+
+                logs.push(logEntry);
+
+                // Stats Aggregation
+                const hostel = data.hostel || "Unknown";
+                hostelCounts[hostel] = (hostelCounts[hostel] || 0) + 1;
+            }
+
+            setRealLogs(logs);
+
+            // Format Stats for Chart
+            const chartData = Object.keys(hostelCounts).map(key => ({
+                hostel: key,
+                cases: hostelCounts[key]
+            }));
+            setStats(chartData);
+            // setLoadingLogs(false);
         });
+
+        return () => unsubscribe();
+    }, []);
+
+    const aiAlerts = getAIAlerts();
+
+    // Helper to calculate alerts from REAL data
+    function getAIAlerts() {
+        if (realLogs.length === 0) return [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const alerts: any[] = [];
+        const counts: Record<string, number> = {};
+
+        realLogs.forEach(log => {
+            if (!log.symptoms) return;
+            log.symptoms.forEach((sym: string) => {
+                const key = `${log.hostel}-${sym}`;
+                counts[key] = (counts[key] || 0) + 1;
+            });
+        });
+
         for (const [key, count] of Object.entries(counts)) {
             if (count >= 3) {
                 const [hostel, symptom] = key.split('-');
@@ -64,9 +144,7 @@ export default function AdminDashboardPage() {
             }
         }
         return alerts;
-    };
-
-    const aiAlerts = getAIAlerts();
+    }
 
     return (
         <div className={`min-h-screen font-sans text-slate-100 transition-all duration-700 ${lockdown ? 'bg-red-950' : 'bg-[#0b1121]'}`}>
@@ -107,8 +185,8 @@ export default function AdminDashboardPage() {
                                 key={tab}
                                 onClick={() => setActiveTab(tab)}
                                 className={`px-5 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all duration-300 ${activeTab === tab
-                                        ? 'bg-blue-600/20 text-blue-400 shadow-[0_0_15px_rgba(37,99,235,0.3)] border border-blue-500/30'
-                                        : 'text-slate-500 hover:text-slate-300 hover:bg-white/5'
+                                    ? 'bg-blue-600/20 text-blue-400 shadow-[0_0_15px_rgba(37,99,235,0.3)] border border-blue-500/30'
+                                    : 'text-slate-500 hover:text-slate-300 hover:bg-white/5'
                                     }`}
                             >
                                 {tab}
@@ -159,7 +237,7 @@ export default function AdminDashboardPage() {
                             </h3>
                             <div className="h-72">
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <BarChart data={HAPPINESS_DATA}>
+                                    <BarChart data={stats}>
                                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#1e293b" />
                                         <XAxis dataKey="hostel" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} />
                                         <YAxis axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} />
@@ -173,7 +251,7 @@ export default function AdminDashboardPage() {
                                             }}
                                         />
                                         <Bar dataKey="cases" radius={[4, 4, 0, 0]}>
-                                            {HAPPINESS_DATA.map((entry, index) => (
+                                            {stats.map((entry, index) => (
                                                 <Cell
                                                     key={`cell-${index}`}
                                                     fill={entry.cases > 10 ? '#ef4444' : '#3b82f6'}
@@ -192,7 +270,7 @@ export default function AdminDashboardPage() {
                                 <Users className="w-5 h-5 text-blue-400" /> Global Feed
                             </h3>
                             <div className="space-y-4 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
-                                {RECENT_LOGS.map(log => (
+                                {realLogs.map(log => (
                                     <div key={log.id} className="flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/5 hover:border-blue-500/30 transition-colors group">
                                         <div className="w-2 h-2 mt-2 rounded-full bg-blue-500 shrink-0 shadow-[0_0_8px_rgba(59,130,246,0.5)] group-hover:scale-125 transition-transform" />
                                         <div>
@@ -225,7 +303,7 @@ export default function AdminDashboardPage() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-white/5">
-                                {RECENT_LOGS.map(log => (
+                                {realLogs.map(log => (
                                     <tr key={log.id} className="hover:bg-white/5 transition-colors">
                                         <td className="p-4 font-bold text-white font-mono">{log.studentId}</td>
                                         <td className="p-4">{log.hostel}</td>
@@ -275,8 +353,8 @@ export default function AdminDashboardPage() {
                                     <button
                                         onClick={() => setLockdown(!lockdown)}
                                         className={`w-full py-5 rounded-lg font-black uppercase tracking-[0.2em] text-lg transition-all shadow-2xl relative overflow-hidden group ${lockdown
-                                                ? 'bg-slate-900 text-red-500 border border-red-500/50'
-                                                : 'bg-red-600 text-white hover:bg-red-500 danger-glow'
+                                            ? 'bg-slate-900 text-red-500 border border-red-500/50'
+                                            : 'bg-red-600 text-white hover:bg-red-500 danger-glow'
                                             }`}
                                     >
                                         <span className="relative z-10">{lockdown ? 'DEACTIVATE PROTOCOL' : 'INITIATE LOCKDOWN'}</span>
